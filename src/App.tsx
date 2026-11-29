@@ -19,6 +19,7 @@ import {
   FlowNode,
 } from './types/serial';
 import { DEFAULT_FLOW_EDGES, DEFAULT_FLOW_NODES, DEFAULT_WIDGETS } from './utils/defaults';
+import { normalizeAiFlowGraph } from './utils/flowLayout';
 import { PARSER_PRESETS } from './utils/parserEngine';
 
 export default function App() {
@@ -222,8 +223,9 @@ export default function App() {
         if (action.type === 'dashboard') setActiveTab('dashboard');
       }
       if (action.flowNodes && action.flowNodes.length > 0) {
-        setFlowNodes(action.flowNodes);
-        setFlowEdges(action.flowEdges || []);
+        const arranged = normalizeAiFlowGraph(action.flowNodes, action.flowEdges || []);
+        setFlowNodes(arranged.nodes);
+        setFlowEdges(arranged.edges);
         if (action.type === 'flow') setActiveTab('flow');
       }
       setChatMessages((prev) =>

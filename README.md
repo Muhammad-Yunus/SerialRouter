@@ -31,10 +31,10 @@
 - **Zero-Bottleneck Web Serial Reader**: Ring-buffered `ReadableStream` ingestion with batched UI flushes (~22 FPS) so high-baud streams (`115200`–`2000000` bps) render smoothly without freezing the browser.
 - **Hardware Auto-Detect Baudrate**: Automated baud probing (`115200`, `9600`, `57600`, `38400`, `19200`, `230400`, `460800`, `921600`, `4800`, `1200`) scored against Modbus RTU CRC-16 validity, JSON structure, and printable ASCII framing.
 - **RS485 Modbus RTU & Multi-Mode TX/RX**: Built-in CRC-16 (`0xA001`) verification, FC `0x01`–`0x10` register/coil decoding, Hex + ASCII dump, and an integrated TX Modbus RTU Poll Builder.
-- **Dual-Mode Parser Engine**: Write compiled JavaScript parsers (`(frame, helpers) => object | object[]`) or compose ordered no-code **Block Rules** (`Split Delimiter`, `Key=Value`, `JSON`, `Regex`, `Modbus Map`, `Scale/Offset`, `Threshold Flag`, `1-Line Multi-Target Split`).
-- **Dynamic Visualization Dashboard**: High-FPS Canvas **Serial Plotter** (with channel toggles & freeze frame), SVG **Radial Gauges** with warning/critical thresholds, **Status Indicators**, **KPI Cards**, and **Live Data Tables** — every widget configurable inline.
-- **Node-Based Integration Pipeline**: Visual drag-and-wire flow canvas supporting **1-line Fan-Out / Split**, **Hold & Batch** (count `N`, time window `T ms`, or mean/latest reduction), **Filter**, **Direct DB**, **HTTP Webhook**, and **MQTT Streaming**.
-- **Multimodal AI Engineering Copilot**: Powered by Gemini (`@google/genai`), capable of generating parser scripts from live serial frames, creating dashboards from prompts or uploaded sketch images, and synthesizing integration pipelines.
+- **Dual-Mode Parser Engine**: Write compiled JavaScript parsers (`(frame, helpers) => object | object[]`, supporting both raw body statements and standalone function declarations) or compose ordered no-code **Block Rules** (`Split Delimiter`, `Key=Value`, `JSON`, `Regex`, `Modbus Map`, `Scale/Offset`, `Threshold Flag`, `1-Line Multi-Target Split`).
+- **Dynamic Visualization Dashboard**: High-FPS Canvas **Serial Plotter** (with `ResizeObserver`, channel toggles & freeze frame), SVG **Radial Gauges** with warning/critical thresholds, **Status Indicators**, **KPI Cards**, and **Live Data Tables** — every widget supports drag-to-relocate reordering, column span sizing, and adjustable card height (bottom drag handle or pixel input).
+- **Node-Based Integration Pipeline**: Visual drag-and-wire flow canvas with topological **Tidy Layout** auto-arrangement, supporting **1-line Fan-Out / Split**, **Hold & Batch** (count `N`, time window `T ms`, or mean/latest reduction), **Filter**, **Direct DB**, **HTTP Webhook**, and **MQTT Streaming**.
+- **Multimodal AI Engineering Copilot**: Uses **OpenAI-Compatible** endpoints (`AI_BASE_URL` / `AI_MODEL` / `AI_SECRET`) as primary connection with automatic **Gemini** (`@google/genai`) fallback and live provider visibility in the Copilot chat UI — generating parser scripts, sketch-to-dashboard layouts, and non-overlapping integration pipelines.
 
 ---
 
@@ -47,15 +47,15 @@ serialrouter/
 │   ├── serialrouter-emblem.jpg           # Application emblem artwork
 │   └── workbench-telemetry.jpg           # Telemetry & pipeline visual overview
 ├── server/
-│   ├── aiAgent.ts                        # Server-side @google/genai Gemini 4 Hydrogen copilot
+│   ├── aiAgent.ts                        # OpenAI-Compatible primary + Gemini fallback multimodal AI copilot
 │   ├── dbStore.ts                        # Atomic file-backed persistent table store (data/serialrouter-db.json)
 │   └── ingestRelay.ts                    # SSRF-hardened HTTP webhook & MQTT publish relay + Echo sink
 ├── src/
 │   ├── components/
-│   │   ├── AiCopilotDrawer.tsx           # Multimodal AI chat drawer with 1-click workspace apply
-│   │   ├── DashboardView.tsx             # Canvas Serial Plotter, SVG Gauges, KPI, Status & Table widgets
+│   │   ├── AiCopilotDrawer.tsx           # Multimodal AI chat drawer with live provider/model indicator
+│   │   ├── DashboardView.tsx             # Drag-to-relocate, height-resizable Plotter, Gauge, KPI & Table widgets
 │   │   ├── DatabaseInspectorView.tsx     # Persisted DB table browser, search, CSV/JSON export & Echo viewer
-│   │   ├── FlowPipelineView.tsx          # Node-RED-style draggable node & SVG Bezier wire editor
+│   │   ├── FlowPipelineView.tsx          # Node-RED-style canvas with Tidy Layout & SVG Bezier wires
 │   │   ├── ParserWorkbenchPane.tsx       # Code script editor, Block Builder & live tabular preview
 │   │   ├── SerialMonitorPane.tsx         # High-speed RX/TX console (ASCII / HEX / Modbus) & RTU poll bar
 │   │   ├── SerialRouterIcon.tsx          # Dual-color simplified SVG logo mark
@@ -69,6 +69,7 @@ serialrouter/
 │   ├── utils/
 │   │   ├── baudDetector.ts               # Multi-protocol baudrate confidence scoring engine
 │   │   ├── defaults.ts                   # Default dashboard widget & integration flow topology
+│   │   ├── flowLayout.ts                 # Topological DAG auto-layout & AI flow graph normalizer
 │   │   ├── modbus.ts                     # Modbus RTU CRC-16 calculator, binary decoder & request builder
 │   │   └── parserEngine.ts               # Compiled JS parser sandbox, Block executor & protocol presets
 │   ├── App.tsx                           # Main IDE workbench shell & state orchestration
@@ -99,16 +100,16 @@ flowchart LR
     PIPE -->|POST /api/ingest/http| HTTP["server/ingestRelay.ts\n(SSRF-Validated HTTP Relay)"]
     PIPE -->|POST /api/ingest/mqtt| MQTT["server/ingestRelay.ts\n(Pooled MQTT Client)"]
 
-    UI["AiCopilotDrawer\n(Text + Sketch Image)"] -->|POST /api/ai/agent| AI["server/aiAgent.ts\n(@google/genai)"]
+    UI["AiCopilotDrawer\n(Text + Sketch Image)"] -->|POST /api/ai/agent| AI["server/aiAgent.ts\n(OpenAI-Compatible Primary -> Gemini Fallback)"]
 ```
 
 ### Architectural Layers
 
 1. **Browser Hardware Plane (`useSerialEngine`)**: Reads raw `Uint8Array` chunks from `navigator.serial` (`ReadableStream`), frames lines by delimiter or idle gap (`18ms` for binary/Modbus RTU), computes Modbus CRC-16, and writes TX commands through `WritableStream`.
-2. **Zero-Bottleneck Parsing Plane (`parserEngine`)**: Compiles user JavaScript once via `new Function` or evaluates ordered `BlockRule[]` pipelines. Supports 1-to-many record emission (`object[]`) so one serial line can route to multiple targets.
-3. **Visualization Plane (`DashboardView`)**: Consumes parsed records directly in an HTML5 `<canvas>` oscilloscope plotter, SVG radial gauges, status indicators, KPI stats, and tabular views.
-4. **Routing & Batching Plane (`usePipelineRunner`)**: Traverses the directed node graph on every parsed batch. `batch_hold` nodes buffer records in memory until count `N` or timeout `T ms` triggers an aggregated or array flush.
-5. **Server API & Security Plane (`server.ts`)**: Serves the SPA on port `3000` with `Permissions-Policy: serial=*`, executes Gemini multimodal inference server-side, persists table records atomically, and enforces strict hostname/DNS/IP SSRF validation on outbound HTTP and MQTT relays.
+2. **Zero-Bottleneck Parsing Plane (`parserEngine`)**: Compiles user JavaScript once via `new Function` (supporting both body statements and standalone function/arrow wrappers) or evaluates ordered `BlockRule[]` pipelines. Supports 1-to-many record emission (`object[]`) so one serial line can route to multiple targets.
+3. **Visualization Plane (`DashboardView`)**: Consumes parsed records directly in an HTML5 `<canvas>` oscilloscope plotter, SVG radial gauges, status indicators, KPI stats, and tabular views, with drag-to-relocate card ordering and adjustable card heights.
+4. **Routing & Batching Plane (`usePipelineRunner` + `flowLayout`)**: Traverses the directed node graph on every parsed batch and runs topological DAG auto-layout so AI-generated and manually built graphs never overlap. `batch_hold` nodes buffer records in memory until count `N` or timeout `T ms` triggers an aggregated or array flush.
+5. **Server API & Security Plane (`server.ts`)**: Serves the SPA on port `3000` with `Permissions-Policy: serial=*`, routes AI requests through the OpenAI-Compatible primary endpoint with automatic Gemini fallback, persists table records atomically, and enforces strict hostname/DNS/IP SSRF validation on outbound HTTP and MQTT relays.
 
 ---
 

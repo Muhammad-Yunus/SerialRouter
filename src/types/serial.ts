@@ -70,6 +70,7 @@ export interface DashboardWidget {
   type: WidgetType;
   title: string;
   colSpan: 1 | 2 | 3 | 4;
+  height?: number;
   config: {
     channels?: string[]; // for plotter
     field?: string; // for gauge, kpi, status

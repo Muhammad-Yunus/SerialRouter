@@ -173,8 +173,11 @@ You help engineers inside the SerialRouter IDE with three concrete capabilities:
 
 3. NODE-BASED INTEGRATION FLOW (Node-RED style):
    Generate flowNodes and flowEdges connecting serial source -> processing -> sinks.
+   Node card dimensions are 204x76px. Keep non-overlapping coordinates:
+   - Use x spacing >= 270px per hop (e.g. x: 48, 320, 592, 864, 1136) and y spacing >= 115px between parallel branches.
+   - Always set "enabled": true on active FlowNode objects and provide a valid "config" object.
    Available node types:
-   - "serial_source": entry node (x ~ 60, y ~ 180)
+   - "serial_source": entry node (x ~ 48, y ~ 170)
    - "split_fanout": splits 1 serial record into multiple target branches (config.splitMode: "clone_all" | "split_field" | "route_by_target")
    - "batch_hold": holds/batches records (config.batchMode: "count" | "time" | "count_or_time", batchSize: number, holdMs: number, aggregateMode: "array" | "latest" | "mean")
    - "filter_transform": JS condition on record (config.filterExpr: e.g. "record.temp > 30")

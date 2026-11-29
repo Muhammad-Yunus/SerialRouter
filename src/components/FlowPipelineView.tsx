@@ -6,6 +6,7 @@ import {
   GitBranch,
   Globe,
   Layers,
+  LayoutGrid,
   Play,
   Plus,
   Radio,
@@ -21,6 +22,7 @@ import {
   IngestDeliveryLog,
   NodeRuntimeStats,
 } from '../types/serial';
+import { FLOW_NODE_HEIGHT, FLOW_NODE_WIDTH, layoutFlowNodes } from '../utils/flowLayout';
 
 interface FlowPipelineViewProps {
   nodes: FlowNode[];
@@ -36,8 +38,8 @@ interface FlowPipelineViewProps {
   onOpenAiFlow: () => void;
 }
 
-const NODE_WIDTH = 204;
-const NODE_HEIGHT = 76;
+const NODE_WIDTH = FLOW_NODE_WIDTH;
+const NODE_HEIGHT = FLOW_NODE_HEIGHT;
 
 const NODE_META: Record<
   FlowNodeType,
@@ -121,12 +123,28 @@ export function FlowPipelineView({
 
   const handleAddNode = (type: FlowNodeType) => {
     const meta = NODE_META[type];
+    let candidateX = 80;
+    let candidateY = 64;
+    for (let attempt = 0; attempt < 24; attempt++) {
+      const collides = nodes.some(
+        (n) =>
+          Math.abs(n.x - candidateX) < NODE_WIDTH + 32 &&
+          Math.abs(n.y - candidateY) < NODE_HEIGHT + 24
+      );
+      if (!collides) break;
+      candidateX += 70;
+      if (candidateX > 760) {
+        candidateX = 80;
+        candidateY += NODE_HEIGHT + 36;
+      }
+    }
+
     const next: FlowNode = {
       id: `node-${Date.now()}`,
       type,
       label: meta.title,
-      x: 120 + ((nodes.length * 42) % 360),
-      y: 80 + ((nodes.length * 36) % 240),
+      x: candidateX,
+      y: candidateY,
       enabled: true,
       config:
         type === 'batch_hold'
@@ -143,6 +161,10 @@ export function FlowPipelineView({
     };
     onChangeFlow([...nodes, next], edges);
     setSelectedNodeId(next.id);
+  };
+
+  const handleTidyLayout = () => {
+    onChangeFlow(layoutFlowNodes(nodes, edges), edges);
   };
 
   const updateSelectedNode = (patch: Partial<FlowNode> | { configPatch: Partial<FlowNode['config']> }) => {
@@ -199,6 +221,16 @@ export function FlowPipelineView({
           >
             <Bot className="w-3.5 h-3.5" />
             <span>AI Build Flow</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleTidyLayout}
+            title="Auto-arrange nodes cleanly without overlaps"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-indigo-500" />
+            <span>Tidy Layout</span>
           </button>
 
           <button
@@ -274,7 +306,19 @@ export function FlowPipelineView({
               backgroundSize: '20px 20px',
             }}
           >
-            <div className="relative min-w-[1060px] min-h-[440px] w-full h-full">
+            <div
+              className="relative w-full h-full"
+              style={{
+                minWidth: Math.max(
+                  1060,
+                  nodes.reduce((max, n) => Math.max(max, n.x + NODE_WIDTH + 90), 1060)
+                ),
+                minHeight: Math.max(
+                  440,
+                  nodes.reduce((max, n) => Math.max(max, n.y + NODE_HEIGHT + 90), 440)
+                ),
+              }}
+            >
               {/* SVG Edges */}
               <svg className="absolute inset-0 w-full h-full pointer-events-none">
                 {edges.map((edge) => {
