@@ -27,6 +27,18 @@
   <img src="docs/integration-flow-pipeline.png" alt="SerialRouter Node Integration Pipeline & MQTT Publish" width="49%" />
 </p>
 
+<div align="center">
+  <h3>Video Demo</h3>
+  <a href="https://www.youtube.com/watch?v=9DC4ZSVuniw" target="_blank" rel="noopener noreferrer">
+    <img src="https://img.youtube.com/vi/9DC4ZSVuniw/maxresdefault.jpg" alt="Watch SerialRouter Video Demo on YouTube" width="75%" />
+  </a>
+  <p>
+    <a href="https://www.youtube.com/watch?v=9DC4ZSVuniw" target="_blank" rel="noopener noreferrer">
+      ▶ Watch the SerialRouter Demo on YouTube
+    </a>
+  </p>
+</div>
+
 ---
 
 ## Key Capabilities
