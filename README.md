@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/serialrouter-emblem.jpg" alt="SerialRouter Emblem" width="84" height="84" />
+  <img src="docs/serialrouter-icon.png" alt="SerialRouter Icon" width="84" height="84" />
   <h1>SerialRouter</h1>
   <p><strong>High-throughput Web Serial CDC & RS485 Modbus RTU Workbench — Stream, Parse, Visualize, and Route Hardware Telemetry in Real Time</strong></p>
 
@@ -20,8 +20,11 @@
 **SerialRouter** is a full-stack hardware telemetry IDE designed for embedded engineers, industrial automation teams, and IoT developers. Connect directly to USB CDC, FTDI, CH340, CP2102, or RS485-to-USB adapters via the browser **Web Serial API**, decode raw text, hex, or CRC-16 Modbus RTU frames without UI bottlenecks, transform streams into structured tabular records using JavaScript or visual parser blocks, plot live waveforms, and fan out payloads through a Node-RED-style pipeline to local databases, HTTP webhooks, or MQTT brokers.
 
 <p align="center">
-  <img src="docs/serial-hardware-diagram.jpg" alt="USB-C to RS485 Serial Hardware Architecture" width="49%" />
-  <img src="docs/workbench-telemetry.jpg" alt="SerialRouter Telemetry & Node Pipeline Overview" width="49%" />
+  <img src="docs/serial-parser-workbench.png" alt="SerialRouter Serial Monitor, Code Parser & AI Copilot Workbench" width="100%" />
+</p>
+<p align="center">
+  <img src="docs/live-telemetry-dashboard.png" alt="SerialRouter Live Telemetry Dashboard" width="49%" />
+  <img src="docs/integration-flow-pipeline.png" alt="SerialRouter Node Integration Pipeline & MQTT Publish" width="49%" />
 </p>
 
 ---
@@ -43,9 +46,10 @@
 ```text
 serialrouter/
 ├── docs/
-│   ├── serial-hardware-diagram.jpg       # USB-C / RS485 hardware topology diagram
-│   ├── serialrouter-emblem.jpg           # Application emblem artwork
-│   └── workbench-telemetry.jpg           # Telemetry & pipeline visual overview
+│   ├── integration-flow-pipeline.png     # Node Integration Pipeline & MQTT publish screenshot
+│   ├── live-telemetry-dashboard.png      # Live Telemetry Dashboard screenshot
+│   ├── serial-parser-workbench.png       # Serial Monitor, Code Parser & AI Copilot screenshot
+│   └── serialrouter-icon.png             # Dual-color SerialRouter icon
 ├── server/
 │   ├── aiAgent.ts                        # OpenAI-Compatible primary + Gemini fallback multimodal AI copilot
 │   ├── dbStore.ts                        # Atomic file-backed persistent table store (data/serialrouter-db.json)
