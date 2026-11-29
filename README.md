@@ -120,7 +120,7 @@ flowchart LR
 | **Hardware I/O** | Browser Web Serial API (`navigator.serial`) | Direct USB CDC, FTDI, CH340, CP2102 & RS485 serial access |
 | **Visualization** | HTML5 Canvas 2D + Precision SVG | High-FPS multi-channel serial plotter & radial arc gauges |
 | **Backend Server** | Node.js, Express 4, `tsx` | API routes, Vite dev middleware, static production serving |
-| **AI Copilot** | `@google/genai` (`gemini-4-hydrogen`) | Multimodal sketch-to-dashboard, parser & flow generation |
+| **AI Copilot** | `@google/genai` (`gemini-4-hydrogen`) + OpenAI-Compatible Fallback | Multimodal sketch-to-dashboard, parser & flow generation with auto-fallback |
 | **IoT & Storage** | `mqtt`, File-backed Atomic Store (`data/serialrouter-db.json`) | Live MQTT publishing & persistent tabular storage |
 
 ---
@@ -131,9 +131,15 @@ flowchart LR
 
 ### 1. Prerequisites
 
-- **Node.js** `>= 20.x` (recommended `22.x`)
+- **Node.js** `^20.19.0 || >= 22.12.0` (required by Vite 8; **Node.js 22 LTS** recommended)
 - **npm** `>= 10.x`
 - *(Optional)* A Gemini API key if you want to use the **SerialRouter Copilot** chat drawer.
+
+> Verify your runtime versions before installing:
+> ```bash
+> node -v   # e.g. v22.14.0 (must be >= 20.19.0 or >= 22.12.0)
+> npm -v    # e.g. 10.9.x
+> ```
 
 ### 2. Installation & Environment Setup
 
@@ -146,13 +152,25 @@ cd serialrouter
 npm install
 
 # 3. Configure environment variables
+# macOS / Linux / Git Bash:
 cp .env.example .env
+
+# Windows PowerShell:
+# Copy-Item .env.example .env
 ```
 
-Edit `.env` and set your key:
+Edit `.env` and set your AI credentials (Gemini primary, with optional OpenAI-compatible auto-fallback):
 
 ```env
+# Primary AI provider
 GEMINI_API_KEY="your_gemini_api_key_here"
+
+# Optional OpenAI-compatible auto-fallback (used automatically if Gemini is unavailable or unset)
+# Works with OpenAI, OpenRouter, Groq, Ollama, LM Studio, vLLM, etc.
+AI_BASE_URL="https://api.openai.com/v1"
+AI_SECRET="your_openai_compatible_secret"
+AI_MODEL="gpt-4o-mini"
+
 APP_URL="http://localhost:3000"
 ```
 
@@ -162,7 +180,7 @@ APP_URL="http://localhost:3000"
 npm run dev
 ```
 
-Open **`http://localhost:3000`** in Chrome or Edge, click **Connect USB**, and select your USB Serial / RS485 device from the browser permission prompt.
+This starts the unified Express + Vite middleware server (`tsx server.ts`) on port `3000`. Open **`http://localhost:3000`** in Chrome or Edge, click **Connect USB**, and select your USB Serial / RS485 device from the browser permission prompt.
 
 ### 4. Type Check & Production Build
 
@@ -173,6 +191,32 @@ npm run lint
 # Build production frontend bundle into dist/
 npm run build
 ```
+
+### 5. Troubleshooting Local Installation
+
+#### `npm error code ERESOLVE` (`vite@8.x` vs `esbuild`)
+- **Cause**: Not a broken Node.js or OS issue — `vite@8.4.0` declares `peerOptional esbuild@"^0.27.0 || ^0.28.0"`, which conflicts if `devDependencies` pins an older `esbuild@^0.25.0` or if a stale `package-lock.json` / `node_modules` folder exists locally.
+- **Fix**: `package.json` now aligns `esbuild` to `^0.28.0`. If you still see `ERESOLVE` after pulling changes, clear stale install artifacts and reinstall cleanly:
+
+  ```bash
+  # macOS / Linux / Git Bash
+  rm -rf node_modules package-lock.json
+  npm install
+  ```
+
+  ```powershell
+  # Windows PowerShell
+  Remove-Item -Recurse -Force node_modules, package-lock.json -ErrorAction SilentlyContinue
+  npm install
+  ```
+
+- **Fallback**: If npm still rejects an optional peer version from a mirror or cached registry metadata, run:
+  ```bash
+  npm install --legacy-peer-deps
+  ```
+
+#### Unsupported Node.js Version (`vite` / `tsx` startup failure)
+- Vite 8 requires **Node.js `^20.19.0 || >= 22.12.0`**. If `node -v` is older (e.g., Node 18 or Node 20.10), upgrade Node.js via `nvm`, `fnm`, or the official Node.js 22 LTS installer before running `npm install` or `npm run dev`.
 
 ---
 

@@ -172,4 +172,7 @@ export interface ChatMessage {
   applied?: boolean;
   timestamp: number;
   error?: boolean;
+  provider?: 'gemini' | 'openai-compatible';
+  model?: string;
+  fallbackFrom?: 'gemini';
 }

@@ -1,14 +1,26 @@
 import { GoogleGenAI, Type } from '@google/genai';
 
-let cachedClient: GoogleGenAI | null = null;
+const GEMINI_MODEL = 'gemini-4-hydrogen';
+const OPENAI_TIMEOUT_MS = 45_000;
 
-function getAiClient(): GoogleGenAI {
+let cachedGeminiClient: GoogleGenAI | null = null;
+let cachedGeminiKey: string | null = null;
+
+function isConfiguredValue(value: string | undefined): value is string {
+  if (!value) return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (trimmed === 'MY_GEMINI_API_KEY' || trimmed === 'MY_APP_URL') return false;
+  return true;
+}
+
+function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in server environment secrets.');
+  if (!isConfiguredValue(apiKey)) {
+    return null;
   }
-  if (!cachedClient) {
-    cachedClient = new GoogleGenAI({
+  if (!cachedGeminiClient || cachedGeminiKey !== apiKey) {
+    cachedGeminiClient = new GoogleGenAI({
       apiKey,
       httpOptions: {
         headers: {
@@ -16,8 +28,49 @@ function getAiClient(): GoogleGenAI {
         },
       },
     });
+    cachedGeminiKey = apiKey;
   }
-  return cachedClient;
+  return cachedGeminiClient;
+}
+
+interface OpenAiFallbackConfig {
+  endpoint: string;
+  secret?: string;
+  model: string;
+}
+
+function getOpenAiFallbackConfig(): OpenAiFallbackConfig | null {
+  const rawBaseUrl = process.env.AI_BASE_URL?.trim();
+  const rawModel = process.env.AI_MODEL?.trim();
+  const rawSecret = process.env.AI_SECRET?.trim();
+
+  if (!rawBaseUrl) return null;
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(rawBaseUrl);
+  } catch {
+    throw new Error('AI_BASE_URL is invalid. Expected a valid http:// or https:// URL.');
+  }
+
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    throw new Error('AI_BASE_URL must use http: or https: protocol.');
+  }
+
+  if (!rawModel) {
+    throw new Error('AI_MODEL must be set when AI_BASE_URL is configured.');
+  }
+
+  const baseClean = rawBaseUrl.replace(/\/+$/, '');
+  const endpoint = baseClean.endsWith('/chat/completions')
+    ? baseClean
+    : `${baseClean}/chat/completions`;
+
+  return {
+    endpoint,
+    secret: rawSecret || undefined,
+    model: rawModel,
+  };
 }
 
 export interface AgentContextPayload {
@@ -36,6 +89,16 @@ export interface AgentRequestBody {
   imageBase64?: string;
   imageMimeType?: string;
   context?: AgentContextPayload;
+}
+
+interface RawAgentJson {
+  reply?: string;
+  actionType?: string;
+  parserScript?: string;
+  widgetsJson?: unknown;
+  widgets?: unknown;
+  flowJson?: unknown;
+  flow?: unknown;
 }
 
 const SYSTEM_INSTRUCTION = `You are SerialRouter Copilot, an embedded systems, industrial RS485/Modbus RTU, and Node-RED telemetry pipeline engineering assistant.
@@ -82,9 +145,19 @@ IMPORTANT RULES:
 - Always keep field names consistent across parserScript, widgets, and flowNodes so they work together seamlessly!
 - If an image is provided, carefully analyze its visual layout, gauges, charts, tables, or wiring diagram and translate it into matching DashboardWidget / FlowNode / Parser structures.`;
 
-export async function runAiAgent(body: AgentRequestBody) {
-  const ai = getAiClient();
+const OPENAI_JSON_SCHEMA_INSTRUCTION = `
 
+OUTPUT FORMAT (STRICT JSON ONLY):
+Return ONLY a valid JSON object (no markdown fences, no prose outside JSON) with this exact schema:
+{
+  "reply": "Clear, helpful engineering response explaining what was built or answered.",
+  "actionType": "none" | "parser" | "dashboard" | "flow" | "all",
+  "parserScript": "Optional JS body string for (frame, helpers) => object | object[] | null when actionType is parser or all.",
+  "widgetsJson": "Optional JSON-stringified array of DashboardWidget objects when actionType is dashboard or all.",
+  "flowJson": "Optional JSON-stringified object { nodes: FlowNode[], edges: FlowEdge[] } when actionType is flow or all."
+}`;
+
+function buildFullPrompt(body: AgentRequestBody): string {
   const contextSummary = body.context
     ? [
         `Active Protocol Mode: ${body.context.protocolMode || 'raw'}`,
@@ -110,14 +183,123 @@ export async function runAiAgent(body: AgentRequestBody) {
     .map((m) => `${m.role === 'user' ? 'Engineer' : 'Copilot'}: ${m.text}`)
     .join('\n');
 
-  const fullPrompt = [
+  return [
     historyText ? `Conversation History:\n${historyText}` : '',
     contextSummary ? `Live Workspace Context:\n${contextSummary}` : '',
     `Engineer Request:\n${body.prompt}`,
   ]
     .filter(Boolean)
     .join('\n\n---\n\n');
+}
 
+function extractJsonObject(rawText: string): RawAgentJson {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    throw new Error('Model returned an empty response.');
+  }
+
+  // 1. Direct parse
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as RawAgentJson;
+    }
+  } catch {
+    // continue to fence / brace extraction
+  }
+
+  // 2. Strip markdown ```json ... ``` fences
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced?.[1]) {
+    try {
+      const parsed = JSON.parse(fenced[1].trim()) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as RawAgentJson;
+      }
+    } catch {
+      // continue
+    }
+  }
+
+  // 3. Slice outermost { ... }
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    const candidate = trimmed.slice(firstBrace, lastBrace + 1);
+    const parsed = JSON.parse(candidate) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as RawAgentJson;
+    }
+  }
+
+  throw new Error('Model output was not valid JSON.');
+}
+
+function normalizeAgentResult(
+  parsed: RawAgentJson,
+  meta: {
+    provider: 'gemini' | 'openai-compatible';
+    model: string;
+    fallbackFrom?: 'gemini';
+  }
+) {
+  let widgets: unknown[] | undefined;
+  const rawWidgets = parsed.widgetsJson ?? parsed.widgets;
+  if (Array.isArray(rawWidgets)) {
+    widgets = rawWidgets;
+  } else if (typeof rawWidgets === 'string' && rawWidgets.trim()) {
+    try {
+      const w = JSON.parse(rawWidgets);
+      if (Array.isArray(w)) widgets = w;
+    } catch {
+      // ignore malformed optional JSON
+    }
+  }
+
+  let flowNodes: unknown[] | undefined;
+  let flowEdges: unknown[] | undefined;
+  const rawFlow = parsed.flowJson ?? parsed.flow;
+  if (rawFlow && typeof rawFlow === 'object' && !Array.isArray(rawFlow)) {
+    const f = rawFlow as { nodes?: unknown[]; edges?: unknown[] };
+    if (Array.isArray(f.nodes)) flowNodes = f.nodes;
+    if (Array.isArray(f.edges)) flowEdges = f.edges;
+  } else if (typeof rawFlow === 'string' && rawFlow.trim()) {
+    try {
+      const f = JSON.parse(rawFlow) as { nodes?: unknown[]; edges?: unknown[] };
+      if (Array.isArray(f.nodes)) flowNodes = f.nodes;
+      if (Array.isArray(f.edges)) flowEdges = f.edges;
+    } catch {
+      // ignore malformed optional JSON
+    }
+  }
+
+  const actionType = parsed.actionType || 'none';
+  const parserScript = typeof parsed.parserScript === 'string' ? parsed.parserScript : undefined;
+  const hasAction =
+    actionType !== 'none' &&
+    (Boolean(parserScript) || Boolean(widgets?.length) || Boolean(flowNodes?.length));
+
+  return {
+    reply: parsed.reply || 'Done.',
+    provider: meta.provider,
+    model: meta.model,
+    ...(meta.fallbackFrom ? { fallbackFrom: meta.fallbackFrom } : {}),
+    action: hasAction
+      ? {
+          type: actionType as 'parser' | 'dashboard' | 'flow' | 'all',
+          ...(parserScript ? { parserScript } : {}),
+          ...(widgets ? { widgets } : {}),
+          ...(flowNodes ? { flowNodes, flowEdges: flowEdges || [] } : {}),
+        }
+      : undefined,
+  };
+}
+
+async function callGeminiAgent(
+  ai: GoogleGenAI,
+  fullPrompt: string,
+  body: AgentRequestBody
+): Promise<RawAgentJson> {
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
 
   if (body.imageBase64 && body.imageMimeType) {
@@ -131,7 +313,7 @@ export async function runAiAgent(body: AgentRequestBody) {
   parts.push({ text: fullPrompt });
 
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+    model: GEMINI_MODEL,
     contents: { parts },
     config: {
       systemInstruction: SYSTEM_INSTRUCTION,
@@ -149,15 +331,18 @@ export async function runAiAgent(body: AgentRequestBody) {
           },
           parserScript: {
             type: Type.STRING,
-            description: 'JavaScript body for (frame, helpers) => object | object[] | null. Provide when actionType is parser or all.',
+            description:
+              'JavaScript body for (frame, helpers) => object | object[] | null. Provide when actionType is parser or all.',
           },
           widgetsJson: {
             type: Type.STRING,
-            description: 'JSON stringified array of DashboardWidget objects. Provide when actionType is dashboard or all.',
+            description:
+              'JSON stringified array of DashboardWidget objects. Provide when actionType is dashboard or all.',
           },
           flowJson: {
             type: Type.STRING,
-            description: 'JSON stringified object { nodes: FlowNode[], edges: FlowEdge[] }. Provide when actionType is flow or all.',
+            description:
+              'JSON stringified object { nodes: FlowNode[], edges: FlowEdge[] }. Provide when actionType is flow or all.',
           },
         },
         required: ['reply', 'actionType'],
@@ -165,51 +350,174 @@ export async function runAiAgent(body: AgentRequestBody) {
     },
   });
 
-  const rawText = (response.text ?? '{}').trim();
-  const parsed = JSON.parse(rawText) as {
-    reply?: string;
-    actionType?: string;
-    parserScript?: string;
-    widgetsJson?: string;
-    flowJson?: string;
+  const rawText = (response.text ?? '').trim();
+  return extractJsonObject(rawText);
+}
+
+async function callOpenAiCompatibleAgent(
+  config: OpenAiFallbackConfig,
+  fullPrompt: string,
+  body: AgentRequestBody
+): Promise<RawAgentJson> {
+  const userContent =
+    body.imageBase64 && body.imageMimeType
+      ? [
+          { type: 'text', text: fullPrompt },
+          {
+            type: 'image_url',
+            image_url: {
+              url: `data:${body.imageMimeType};base64,${body.imageBase64}`,
+            },
+          },
+        ]
+      : fullPrompt;
+
+  const messages = [
+    {
+      role: 'system',
+      content: `${SYSTEM_INSTRUCTION}${OPENAI_JSON_SCHEMA_INSTRUCTION}`,
+    },
+    {
+      role: 'user',
+      content: userContent,
+    },
+  ];
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (config.secret) {
+    headers.Authorization = `Bearer ${config.secret}`;
+  }
+
+  const sendRequest = async (useResponseFormat: boolean) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), OPENAI_TIMEOUT_MS);
+
+    try {
+      const payload: Record<string, unknown> = {
+        model: config.model,
+        messages,
+      };
+      if (useResponseFormat) {
+        payload.response_format = { type: 'json_object' };
+      }
+
+      const res = await fetch(config.endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      const responseText = await res.text();
+      return { res, responseText };
+    } finally {
+      clearTimeout(timeout);
+    }
   };
 
-  let widgets: unknown[] | undefined;
-  if (parsed.widgetsJson) {
+  let { res, responseText } = await sendRequest(true);
+
+  // Some OpenAI-compatible servers (older vLLM/Ollama/custom gateways) reject response_format: json_object.
+  if (
+    !res.ok &&
+    (res.status === 400 || res.status === 422) &&
+    /response_format|json_object/i.test(responseText)
+  ) {
+    ({ res, responseText } = await sendRequest(false));
+  }
+
+  if (!res.ok) {
+    let upstreamMessage = `HTTP ${res.status}`;
     try {
-      const w = JSON.parse(parsed.widgetsJson);
-      if (Array.isArray(w)) widgets = w;
+      const errJson = JSON.parse(responseText) as { error?: { message?: string } | string };
+      if (typeof errJson.error === 'string') {
+        upstreamMessage = errJson.error;
+      } else if (errJson.error?.message) {
+        upstreamMessage = errJson.error.message;
+      }
     } catch {
-      // ignore malformed optional JSON
+      if (responseText.trim()) {
+        upstreamMessage = responseText.trim().slice(0, 220);
+      }
+    }
+    throw new Error(`OpenAI-compatible service error (${res.status}): ${upstreamMessage}`);
+  }
+
+  const data = JSON.parse(responseText) as {
+    choices?: Array<{
+      message?: {
+        content?: string | Array<{ type?: string; text?: string }>;
+      };
+    }>;
+  };
+
+  const content = data.choices?.[0]?.message?.content;
+  const rawContent = Array.isArray(content)
+    ? content
+        .map((c) => (typeof c.text === 'string' ? c.text : ''))
+        .join('\n')
+        .trim()
+    : typeof content === 'string'
+      ? content.trim()
+      : '';
+
+  return extractJsonObject(rawContent);
+}
+
+export async function runAiAgent(body: AgentRequestBody) {
+  const fullPrompt = buildFullPrompt(body);
+  const geminiClient = getGeminiClient();
+  const fallbackConfig = getOpenAiFallbackConfig();
+
+  if (geminiClient) {
+    try {
+      const parsed = await callGeminiAgent(geminiClient, fullPrompt, body);
+      return normalizeAgentResult(parsed, {
+        provider: 'gemini',
+        model: GEMINI_MODEL,
+      });
+    } catch (geminiErr: unknown) {
+      const geminiMessage =
+        geminiErr instanceof Error ? geminiErr.message : 'Gemini service unavailable.';
+
+      if (!fallbackConfig) {
+        throw new Error(
+          `${geminiMessage} (No OpenAI-compatible fallback configured via AI_BASE_URL / AI_MODEL.)`
+        );
+      }
+
+      console.warn(
+        `[SerialRouter AI] Gemini unavailable (${geminiMessage}). Auto-falling back to OpenAI-compatible model "${fallbackConfig.model}".`
+      );
+
+      try {
+        const fallbackParsed = await callOpenAiCompatibleAgent(fallbackConfig, fullPrompt, body);
+        return normalizeAgentResult(fallbackParsed, {
+          provider: 'openai-compatible',
+          model: fallbackConfig.model,
+          fallbackFrom: 'gemini',
+        });
+      } catch (fallbackErr: unknown) {
+        const fallbackMessage =
+          fallbackErr instanceof Error ? fallbackErr.message : 'OpenAI-compatible service failed.';
+        throw new Error(
+          `Gemini failed (${geminiMessage}) and OpenAI-compatible fallback also failed (${fallbackMessage}).`
+        );
+      }
     }
   }
 
-  let flowNodes: unknown[] | undefined;
-  let flowEdges: unknown[] | undefined;
-  if (parsed.flowJson) {
-    try {
-      const f = JSON.parse(parsed.flowJson) as { nodes?: unknown[]; edges?: unknown[] };
-      if (Array.isArray(f.nodes)) flowNodes = f.nodes;
-      if (Array.isArray(f.edges)) flowEdges = f.edges;
-    } catch {
-      // ignore malformed optional JSON
-    }
+  if (fallbackConfig) {
+    const fallbackParsed = await callOpenAiCompatibleAgent(fallbackConfig, fullPrompt, body);
+    return normalizeAgentResult(fallbackParsed, {
+      provider: 'openai-compatible',
+      model: fallbackConfig.model,
+    });
   }
 
-  const actionType = parsed.actionType || 'none';
-  const hasAction =
-    actionType !== 'none' &&
-    (Boolean(parsed.parserScript) || Boolean(widgets?.length) || Boolean(flowNodes?.length));
-
-  return {
-    reply: parsed.reply || 'Done.',
-    action: hasAction
-      ? {
-          type: actionType as 'parser' | 'dashboard' | 'flow' | 'all',
-          ...(parsed.parserScript ? { parserScript: parsed.parserScript } : {}),
-          ...(widgets ? { widgets } : {}),
-          ...(flowNodes ? { flowNodes, flowEdges: flowEdges || [] } : {}),
-        }
-      : undefined,
-  };
+  throw new Error(
+    'Neither GEMINI_API_KEY nor OpenAI-compatible fallback (AI_BASE_URL + AI_MODEL) is configured in server environment.'
+  );
 }

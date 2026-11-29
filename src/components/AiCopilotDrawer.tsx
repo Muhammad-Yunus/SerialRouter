@@ -147,6 +147,12 @@ export function AiCopilotDrawer({
               )}
               <div className="whitespace-pre-wrap">{msg.text}</div>
 
+              {msg.provider === 'openai-compatible' && msg.model && (
+                <div className="mt-2 text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                  {msg.fallbackFrom ? 'Auto-fallback · ' : ''}OpenAI-Compatible ({msg.model})
+                </div>
+              )}
+
               {msg.action && (
                 <div className="mt-2.5 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 space-y-2">
                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">

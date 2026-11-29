@@ -141,6 +141,9 @@ export default function App() {
         const data = (await res.json()) as {
           reply?: string;
           action?: AiAgentAction;
+          provider?: 'gemini' | 'openai-compatible';
+          model?: string;
+          fallbackFrom?: 'gemini';
           error?: string;
         };
 
@@ -153,6 +156,9 @@ export default function App() {
           role: 'assistant',
           text: data.reply || 'Done.',
           action: data.action,
+          provider: data.provider,
+          model: data.model,
+          fallbackFrom: data.fallbackFrom,
           timestamp: Date.now(),
         };
         setChatMessages((prev) => [...prev, assistantMsg]);
