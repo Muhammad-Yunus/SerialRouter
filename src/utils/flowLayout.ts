@@ -18,6 +18,41 @@ const VALID_NODE_TYPES = new Set<FlowNodeType>([
   'ingest_mqtt',
 ]);
 
+function readEndpointRef(raw: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const val = raw[key];
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim();
+    }
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      return String(val);
+    }
+    if (val && typeof val === 'object') {
+      const nested = val as Record<string, unknown>;
+      if (typeof nested.id === 'string' && nested.id.trim()) return nested.id.trim();
+      if (typeof nested.nodeId === 'string' && nested.nodeId.trim()) return nested.nodeId.trim();
+    }
+  }
+  return null;
+}
+
+function resolveNodeId(ref: string | null, nodes: FlowNode[]): string | null {
+  if (!ref) return null;
+  if (nodes.some((n) => n.id === ref)) return ref;
+
+  const lower = ref.toLowerCase();
+  const ciMatch = nodes.find((n) => n.id.toLowerCase() === lower);
+  if (ciMatch) return ciMatch.id;
+
+  const labelMatches = nodes.filter((n) => n.label.trim().toLowerCase() === lower);
+  if (labelMatches.length === 1) return labelMatches[0].id;
+
+  const typeMatches = nodes.filter((n) => n.type.toLowerCase() === lower);
+  if (typeMatches.length === 1) return typeMatches[0].id;
+
+  return null;
+}
+
 export function normalizeAiFlowGraph(
   rawNodes: FlowNode[],
   rawEdges: FlowEdge[]
@@ -34,22 +69,66 @@ export function normalizeAiFlowGraph(
       config: n.config && typeof n.config === 'object' ? { ...n.config } : {},
     }));
 
-  const nodeIds = new Set(safeNodes.map((n) => n.id));
   const seenEdgePairs = new Set<string>();
   const safeEdges: FlowEdge[] = [];
 
-  rawEdges.forEach((e, idx) => {
-    if (!e || typeof e !== 'object') return;
-    if (!nodeIds.has(e.source) || !nodeIds.has(e.target) || e.source === e.target) return;
-    const pairKey = `${e.source}->${e.target}`;
+  rawEdges.forEach((rawEdge, idx) => {
+    if (!rawEdge || typeof rawEdge !== 'object') return;
+    const obj = rawEdge as unknown as Record<string, unknown>;
+    const rawSrc = readEndpointRef(obj, [
+      'source',
+      'from',
+      'sourceId',
+      'sourceNodeId',
+      'fromNode',
+      'from_node',
+      'source_id',
+      'src',
+    ]);
+    const rawDst = readEndpointRef(obj, [
+      'target',
+      'to',
+      'targetId',
+      'targetNodeId',
+      'toNode',
+      'to_node',
+      'target_id',
+      'dst',
+    ]);
+
+    const source = resolveNodeId(rawSrc, safeNodes);
+    const target = resolveNodeId(rawDst, safeNodes);
+
+    if (!source || !target || source === target) return;
+    const pairKey = `${source}->${target}`;
     if (seenEdgePairs.has(pairKey)) return;
     seenEdgePairs.add(pairKey);
     safeEdges.push({
-      id: typeof e.id === 'string' && e.id.trim() ? e.id.trim() : `ai-edge-${idx + 1}`,
-      source: e.source,
-      target: e.target,
+      id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : `ai-edge-${idx + 1}`,
+      source,
+      target,
     });
   });
+
+  // Safety net: if AI intended edges (rawEdges non-empty) or produced a linear multi-node pipeline
+  // whose edge keys could not be resolved, wire non-sink nodes sequentially so no pipeline is stranded.
+  if (safeEdges.length === 0 && safeNodes.length >= 2) {
+    const isSink = (t: FlowNodeType) =>
+      t === 'ingest_db' || t === 'ingest_http' || t === 'ingest_mqtt';
+    let lastNonSinkId = safeNodes[0].id;
+
+    for (let i = 1; i < safeNodes.length; i++) {
+      const curr = safeNodes[i];
+      safeEdges.push({
+        id: `ai-edge-auto-${i}`,
+        source: lastNonSinkId,
+        target: curr.id,
+      });
+      if (!isSink(curr.type)) {
+        lastNonSinkId = curr.id;
+      }
+    }
+  }
 
   return {
     nodes: layoutFlowNodes(safeNodes, safeEdges),
@@ -101,7 +180,6 @@ export function layoutFlowNodes(nodes: FlowNode[], edges: FlowEdge[]): FlowNode[
       const candidateLayer = currLayer + 1;
       const existing = layer.get(nextId);
       if (existing === undefined || candidateLayer > existing) {
-        // Guard against cycles exceeding node count
         if (candidateLayer < nodes.length) {
           layer.set(nextId, candidateLayer);
           queue.push(nextId);
@@ -110,14 +188,12 @@ export function layoutFlowNodes(nodes: FlowNode[], edges: FlowEdge[]): FlowNode[
     }
   }
 
-  // Assign any disconnected components cleanly
   nodes.forEach((n) => {
     if (!layer.has(n.id)) {
       layer.set(n.id, 0);
     }
   });
 
-  // Group nodes by column layer
   const columns = new Map<number, FlowNode[]>();
   nodes.forEach((n) => {
     const col = layer.get(n.id) ?? 0;
@@ -139,7 +215,6 @@ export function layoutFlowNodes(nodes: FlowNode[], edges: FlowEdge[]): FlowNode[
   sortedColKeys.forEach((col, colIdx) => {
     const colNodes = columns.get(col)!;
 
-    // Sort nodes within column by average parent Y to minimize wire crossings, then existing Y
     colNodes.sort((a, b) => {
       const parentsA = incoming.get(a.id) ?? [];
       const parentsB = incoming.get(b.id) ?? [];

@@ -668,18 +668,32 @@ export function FlowPipelineView({
               )}
 
               {selectedNode.type === 'filter_transform' && (
-                <label className="flex flex-col gap-1 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <span className="text-slate-500 dark:text-slate-400">JS Filter Expression</span>
-                  <input
-                    type="text"
-                    value={selectedNode.config.filterExpr || ''}
-                    onChange={(e) =>
-                      updateSelectedNode({ configPatch: { filterExpr: e.target.value } })
-                    }
-                    placeholder="record.temp > 30"
-                    className="px-2.5 py-1.5 rounded-lg font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
-                  />
-                </label>
+                <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="text-slate-500 dark:text-slate-400">JS Filter / Transform Expr</span>
+                    <input
+                      type="text"
+                      value={selectedNode.config.filterExpr || ''}
+                      onChange={(e) =>
+                        updateSelectedNode({ configPatch: { filterExpr: e.target.value } })
+                      }
+                      placeholder="record.temp > 30  or  { temp: record.temp }"
+                      className="px-2.5 py-1.5 rounded-lg font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs">
+                    <span className="text-slate-500 dark:text-slate-400">Keep Only Fields (optional)</span>
+                    <input
+                      type="text"
+                      value={selectedNode.config.selectFields || ''}
+                      onChange={(e) =>
+                        updateSelectedNode({ configPatch: { selectFields: e.target.value } })
+                      }
+                      placeholder="e.g. temp, humidity"
+                      className="px-2.5 py-1.5 rounded-lg font-mono bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                    />
+                  </label>
+                </div>
               )}
 
               {selectedNode.type === 'ingest_db' && (

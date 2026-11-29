@@ -112,6 +112,7 @@ export interface FlowNode {
     aggregateMode?: 'array' | 'latest' | 'mean';
     // filter_transform
     filterExpr?: string;
+    selectFields?: string;
     // ingest_db
     dbTable?: string;
     // ingest_http

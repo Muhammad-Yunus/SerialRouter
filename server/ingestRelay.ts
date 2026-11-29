@@ -107,6 +107,22 @@ export function clearEchoPayloads(): void {
 }
 
 const mqttPool = new Map<string, { client: MqttClient; lastUsed: number }>();
+const mqttConnecting = new Map<string, Promise<MqttClient>>();
+
+function normalizeMqttBrokerUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return trimmed;
+  if (/^tcp:\/\//i.test(trimmed)) {
+    return trimmed.replace(/^tcp:\/\//i, 'mqtt://');
+  }
+  if (/^(ssl|tls):\/\//i.test(trimmed)) {
+    return trimmed.replace(/^(ssl|tls):\/\//i, 'mqtts://');
+  }
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+    return /:8883(\/|$)/.test(trimmed) ? `mqtts://${trimmed}` : `mqtt://${trimmed}`;
+  }
+  return trimmed;
+}
 
 function getOrCreateMqttClient(brokerUrl: string): Promise<MqttClient> {
   const existing = mqttPool.get(brokerUrl);
@@ -120,7 +136,10 @@ function getOrCreateMqttClient(brokerUrl: string): Promise<MqttClient> {
     mqttPool.delete(brokerUrl);
   }
 
-  return new Promise((resolve, reject) => {
+  const pending = mqttConnecting.get(brokerUrl);
+  if (pending) return pending;
+
+  const connectPromise = new Promise<MqttClient>((resolve, reject) => {
     const client = mqtt.connect(brokerUrl, {
       connectTimeout: 5000,
       reconnectPeriod: 0,
@@ -128,23 +147,42 @@ function getOrCreateMqttClient(brokerUrl: string): Promise<MqttClient> {
       clientId: `serialrouter_${Math.random().toString(16).slice(2, 10)}`,
     });
 
+    let settled = false;
     const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      mqttConnecting.delete(brokerUrl);
       client.end(true);
       reject(new Error('MQTT broker connection timed out after 5s.'));
     }, 5500);
 
+    client.on('error', (err) => {
+      mqttPool.delete(brokerUrl);
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        mqttConnecting.delete(brokerUrl);
+        client.end(true);
+        reject(err);
+      }
+    });
+
+    client.on('close', () => {
+      mqttPool.delete(brokerUrl);
+    });
+
     client.once('connect', () => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      mqttConnecting.delete(brokerUrl);
       mqttPool.set(brokerUrl, { client, lastUsed: Date.now() });
       resolve(client);
     });
-
-    client.once('error', (err) => {
-      clearTimeout(timer);
-      client.end(true);
-      reject(err);
-    });
   });
+
+  mqttConnecting.set(brokerUrl, connectPromise);
+  return connectPromise;
 }
 
 export async function publishMqttMessage(params: {
@@ -154,7 +192,8 @@ export async function publishMqttMessage(params: {
   qos?: 0 | 1 | 2;
   retain?: boolean;
 }): Promise<{ latencyMs: number; bytes: number }> {
-  const safeUrl = await validateSafeExternalUrl(params.brokerUrl, ['mqtt:', 'mqtts:', 'ws:', 'wss:']);
+  const normalizedBrokerUrl = normalizeMqttBrokerUrl(params.brokerUrl);
+  const safeUrl = await validateSafeExternalUrl(normalizedBrokerUrl, ['mqtt:', 'mqtts:', 'ws:', 'wss:']);
   const topic = params.topic.trim();
   if (!topic || topic.length > 256) {
     throw new Error('MQTT topic must be between 1 and 256 characters.');

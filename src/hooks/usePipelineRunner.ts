@@ -330,18 +330,49 @@ export function usePipelineRunner(
 
     if (node.type === 'filter_transform') {
       const expr = node.config.filterExpr?.trim();
-      let passed = records;
+      const selectFields = (node.config.selectFields || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      let passed: ParsedRecord[] = records;
       if (expr) {
         try {
-          const pred = new Function('record', `return Boolean(${expr});`) as (
+          const fnBody = /^\s*return\b/.test(expr) ? expr : `return (${expr});`;
+          const fn = new Function('record', fnBody) as (
             record: Record<string, unknown>
-          ) => boolean;
-          passed = records.filter((r) => pred(r.fields));
-        } catch (err) {
+          ) => unknown;
+          const next: ParsedRecord[] = [];
+          for (const r of records) {
+            const out = fn(r.fields);
+            if (out && typeof out === 'object' && !Array.isArray(out)) {
+              next.push({
+                ...r,
+                fields: out as ParsedRecord['fields'],
+              });
+            } else if (Boolean(out)) {
+              next.push(r);
+            }
+          }
+          passed = next;
+        } catch {
           bumpStat(node.id, { lastStatus: 'Expr error' }, 0, 0, 1);
           return;
         }
       }
+
+      if (selectFields.length > 0 && passed.length > 0) {
+        passed = passed.map((r) => {
+          const projected: ParsedRecord['fields'] = {};
+          for (const key of selectFields) {
+            if (key in r.fields) {
+              projected[key] = r.fields[key];
+            }
+          }
+          return { ...r, fields: projected };
+        });
+      }
+
       bumpStat(node.id, { lastStatus: `${passed.length}/${records.length} pass` }, 0, passed.length);
       forwardDownstream(node.id, passed);
       return;
