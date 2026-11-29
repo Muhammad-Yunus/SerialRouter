@@ -1,0 +1,6 @@
+{
+  "name": "PulseCDC",
+  "description": "Web Serial CDC reader, RS485 Modbus RTU decoder, parser script workbench, live telemetry dashboard, and node-based integration pipeline with AI engineering copilot.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
