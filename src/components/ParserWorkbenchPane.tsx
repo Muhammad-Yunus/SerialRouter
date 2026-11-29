@@ -203,22 +203,25 @@ export function ParserWorkbenchPane({
               <span>return object | object[] | null</span>
             </div>
 
-            <div className="flex-1 min-h-0 flex overflow-auto relative">
-              <div
-                aria-hidden="true"
-                className="py-3 px-2.5 text-right font-mono text-xs leading-6 text-slate-400 dark:text-slate-600 bg-slate-100/70 dark:bg-slate-900/60 border-r border-slate-200/70 dark:border-slate-800 select-none shrink-0 tabular-nums"
-              >
-                {lines.map((_, idx) => (
-                  <div key={idx}>{idx + 1}</div>
-                ))}
-              </div>
+            <div className="flex-1 min-h-0 overflow-auto relative">
+              <div className="flex min-h-full items-stretch">
+                <div
+                  aria-hidden="true"
+                  className="py-3 px-2.5 text-right font-mono text-xs leading-6 text-slate-400 dark:text-slate-600 bg-slate-100/70 dark:bg-slate-900/60 border-r border-slate-200/70 dark:border-slate-800 select-none shrink-0 tabular-nums"
+                >
+                  {lines.map((_, idx) => (
+                    <div key={idx}>{idx + 1}</div>
+                  ))}
+                </div>
 
-              <textarea
-                value={parserScript}
-                onChange={(e) => onChangeParserScript(e.target.value)}
-                spellCheck={false}
-                className="flex-1 w-full p-3 font-mono text-xs leading-6 bg-transparent text-slate-900 dark:text-slate-100 resize-none focus:outline-none min-h-[160px]"
-              />
+                <textarea
+                  value={parserScript}
+                  onChange={(e) => onChangeParserScript(e.target.value)}
+                  rows={Math.max(10, lines.length)}
+                  spellCheck={false}
+                  className="flex-1 w-full p-3 font-mono text-xs leading-6 bg-transparent text-slate-900 dark:text-slate-100 resize-none overflow-hidden focus:outline-none whitespace-pre"
+                />
+              </div>
             </div>
 
             {parserError && (

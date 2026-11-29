@@ -150,6 +150,12 @@ You help engineers inside the SerialRouter IDE with three concrete capabilities:
    - frame.rawBytes (Uint8Array): raw byte array
    - frame.modbus (optional object if valid Modbus RTU CRC-16): { validCrc, slaveId, functionCode, registers: number[], signedRegisters: number[], float32Values: number[], coils: boolean[] }
    - helpers.csv(text, headers?), helpers.kv(text), helpers.json(text), helpers.int16(hi, lo), helpers.uint16(hi, lo), helpers.float32(b0, b1, b2, b3)
+   CRITICAL SYNTAX RULE:
+   Provide ONLY the raw function body statements (do NOT wrap in "function parse(frame, helpers) { ... }" or arrow functions).
+   Example valid parserScript:
+   const data = helpers.json(frame.text);
+   if (!data) return null;
+   return { seq: data.seq, temp: data.env?.temp };
    The script MUST return either:
    - a single object of key-value pairs e.g. { temp: 24.5, humidity: 61.2, alarm: false }
    - OR an array of objects (for 1 serial line -> multiple target rows!) e.g. [{ target: "zone_a", temp: 24.5 }, { target: "zone_b", temp: 26.1 }]
@@ -270,6 +276,42 @@ function extractJsonObject(rawText: string): RawAgentJson {
   throw new Error('Model output was not valid JSON.');
 }
 
+function cleanGeneratedParserScript(raw: string): string {
+  let code = raw.trim();
+  const fenceMatch = code.match(/^```(?:javascript|js|ts)?\s*([\s\S]*?)```$/i);
+  if (fenceMatch?.[1]) {
+    code = fenceMatch[1].trim();
+  }
+  code = code.replace(/^export\s+default\s+/, '').trim();
+
+  const noSemi = code.replace(/;+\s*$/, '').trim();
+  try {
+    const candidate = new Function(`"use strict"; return (${noSemi});`)();
+    if (typeof candidate === 'function') {
+      const fnMatch = noSemi.match(
+        /^(?:function(?:\s+[A-Za-z_$][\w$]*)?\s*\(([^)]*)\)\s*\{([\s\S]*)\}|\(([^)]*)\)\s*=>\s*\{([\s\S]*)\})$/
+      );
+      if (fnMatch) {
+        const paramsRaw = (fnMatch[1] ?? fnMatch[3] ?? '').trim();
+        const body = (fnMatch[2] ?? fnMatch[4] ?? '').replace(/^\n+|\n+$/g, '');
+        const params = paramsRaw
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean);
+        const compatibleParams =
+          params.length === 0 ||
+          (params[0] === 'frame' && (params.length === 1 || params[1] === 'helpers'));
+        if (compatibleParams && body) {
+          return body;
+        }
+      }
+    }
+  } catch {
+    // Keep as body script
+  }
+  return code;
+}
+
 function normalizeAgentResult(
   parsed: RawAgentJson,
   meta: {
@@ -309,7 +351,10 @@ function normalizeAgentResult(
   }
 
   const actionType = parsed.actionType || 'none';
-  const parserScript = typeof parsed.parserScript === 'string' ? parsed.parserScript : undefined;
+  const parserScript =
+    typeof parsed.parserScript === 'string' && parsed.parserScript.trim()
+      ? cleanGeneratedParserScript(parsed.parserScript)
+      : undefined;
   const hasAction =
     actionType !== 'none' &&
     (Boolean(parserScript) || Boolean(widgets?.length) || Boolean(flowNodes?.length));

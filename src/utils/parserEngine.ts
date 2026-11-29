@@ -78,12 +78,49 @@ export type CompiledParserFn = (
   helpers: ParserHelpers
 ) => Record<string, unknown> | Array<Record<string, unknown>> | null;
 
+function tryExtractStandaloneFunction(code: string): CompiledParserFn | null {
+  const noSemi = code.replace(/;+\s*$/, '').trim();
+  if (!noSemi) return null;
+
+  const candidates: string[] = [noSemi];
+  const varAssignMatch = noSemi.match(
+    /^(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*([\s\S]+)$/
+  );
+  if (varAssignMatch?.[1]) {
+    candidates.push(varAssignMatch[1].trim());
+  }
+
+  for (const expr of candidates) {
+    try {
+      const evaluated = new Function(`"use strict"; return (${expr});`)();
+      if (typeof evaluated === 'function') {
+        return evaluated as CompiledParserFn;
+      }
+    } catch {
+      // Not a single standalone function expression/declaration
+    }
+  }
+  return null;
+}
+
 export function compileParserScript(script: string): {
   fn: CompiledParserFn | null;
   error: string | null;
 } {
+  let cleanScript = script.trim();
+  const fenceMatch = cleanScript.match(/^```(?:javascript|js|ts)?\s*([\s\S]*?)```$/i);
+  if (fenceMatch?.[1]) {
+    cleanScript = fenceMatch[1].trim();
+  }
+  cleanScript = cleanScript.replace(/^export\s+default\s+/, '').trim();
+
+  const standalone = tryExtractStandaloneFunction(cleanScript);
+  if (standalone) {
+    return { fn: standalone, error: null };
+  }
+
   try {
-    const fn = new Function('frame', 'helpers', `"use strict";\n${script}`) as CompiledParserFn;
+    const fn = new Function('frame', 'helpers', `"use strict";\n${cleanScript}`) as CompiledParserFn;
     return { fn, error: null };
   } catch (err: unknown) {
     return {

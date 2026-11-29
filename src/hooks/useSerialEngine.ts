@@ -201,6 +201,9 @@ export function useSerialEngine(options: UseSerialEngineOptions) {
           }
           pendingParsedForPipelineRef.current.push(...records);
         }
+        if (opts.parserMode === 'blocks' || !compiledFnRef.current.error) {
+          setParserError(null);
+        }
       } catch (err) {
         setParserError(err instanceof Error ? err.message : 'Runtime parser error');
       }
@@ -595,32 +598,43 @@ export function useSerialEngine(options: UseSerialEngineOptions) {
     [commitPacketBytes]
   );
 
-  const reparseExistingFrames = useCallback(() => {
-    const opts = optionsRef.current;
-    const compiled = compileParserScript(opts.parserScript);
-    compiledFnRef.current = compiled;
-    setParserError(compiled.error);
+  const reparseExistingFrames = useCallback(
+    (override?: {
+      parserMode?: 'script' | 'blocks';
+      parserScript?: string;
+      parserBlocks?: BlockRule[];
+    }) => {
+      const opts = optionsRef.current;
+      const mode = override?.parserMode ?? opts.parserMode;
+      const script = override?.parserScript ?? opts.parserScript;
+      const blocks = override?.parserBlocks ?? opts.parserBlocks;
 
-    const nextParsed: ParsedRecord[] = [];
-    for (const frame of framesBufRef.current) {
-      if (frame.direction !== 'RX') continue;
-      try {
-        const rawOut =
-          opts.parserMode === 'script'
-            ? compiled.fn
-              ? compiled.fn(frame, parserHelpers)
-              : null
-            : executeBlockPipeline(frame, opts.parserBlocks);
-        const recs = normalizeParsedOutput(frame, rawOut);
-        nextParsed.push(...recs);
-      } catch (err) {
-        setParserError(err instanceof Error ? err.message : 'Parser error');
-        break;
+      const compiled = compileParserScript(script);
+      compiledFnRef.current = compiled;
+      setParserError(mode === 'script' ? compiled.error : null);
+
+      const nextParsed: ParsedRecord[] = [];
+      for (const frame of framesBufRef.current) {
+        if (frame.direction !== 'RX') continue;
+        try {
+          const rawOut =
+            mode === 'script'
+              ? compiled.fn
+                ? compiled.fn(frame, parserHelpers)
+                : null
+              : executeBlockPipeline(frame, blocks);
+          const recs = normalizeParsedOutput(frame, rawOut);
+          nextParsed.push(...recs);
+        } catch (err) {
+          setParserError(err instanceof Error ? err.message : 'Parser error');
+          break;
+        }
       }
-    }
-    parsedBufRef.current = nextParsed.slice(-MAX_PARSED);
-    setParsedRecords([...parsedBufRef.current]);
-  }, []);
+      parsedBufRef.current = nextParsed.slice(-MAX_PARSED);
+      setParsedRecords([...parsedBufRef.current]);
+    },
+    []
+  );
 
   const clearBuffers = useCallback(() => {
     framesBufRef.current = [];

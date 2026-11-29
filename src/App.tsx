@@ -212,7 +212,10 @@ export default function App() {
       if (action.parserScript) {
         setParserMode('script');
         setParserScript(action.parserScript);
-        setTimeout(() => serial.reparseExistingFrames(), 50);
+        serial.reparseExistingFrames({
+          parserMode: 'script',
+          parserScript: action.parserScript,
+        });
       }
       if (action.widgets && action.widgets.length > 0) {
         setWidgets(action.widgets);
