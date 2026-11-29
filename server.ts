@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { runAiAgent, AgentRequestBody } from './server/aiAgent.ts';
+import { getAiProviderStatus, runAiAgent, AgentRequestBody } from './server/aiAgent.ts';
 import { clearTable, insertRecords, listTables, queryRecords } from './server/dbStore.ts';
 import {
   clearEchoPayloads,
@@ -27,7 +27,11 @@ async function startServer() {
     res.json({ ok: true, timestamp: Date.now() });
   });
 
-  // --- AI Engineering Agent (Gemini 4 Hydrogen) ---
+  // --- AI Engineering Agent (OpenAI-Compatible Primary -> Gemini Fallback) ---
+  app.get('/api/ai/status', (_req, res) => {
+    res.json(getAiProviderStatus());
+  });
+
   app.post('/api/ai/agent', async (req, res) => {
     try {
       const body = req.body as AgentRequestBody;

@@ -7,7 +7,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { AiAgentAction, ChatMessage } from '../types/serial';
+import { AiAgentAction, AiProviderStatus, ChatMessage } from '../types/serial';
 
 import { SerialRouterIcon } from './SerialRouterIcon';
 
@@ -16,6 +16,7 @@ interface AiCopilotDrawerProps {
   onClose: () => void;
   messages: ChatMessage[];
   loading: boolean;
+  providerStatus?: AiProviderStatus | null;
   onSendMessage: (prompt: string, image?: { base64: string; mimeType: string; dataUrl: string }) => void;
   onApplyAction: (msgId: string, action: AiAgentAction) => void;
   initialPromptDraft?: string;
@@ -26,6 +27,7 @@ export function AiCopilotDrawer({
   onClose,
   messages,
   loading,
+  providerStatus,
   onSendMessage,
   onApplyAction,
 }: AiCopilotDrawerProps) {
@@ -84,27 +86,57 @@ export function AiCopilotDrawer({
   return (
     <aside className="w-[390px] max-w-full shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] flex flex-col h-full">
       {/* Header */}
-      <div className="shrink-0 px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 bg-[#F8FAFD] dark:bg-[#131C31] flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center border border-slate-200 dark:border-slate-700">
-            <SerialRouterIcon className="w-4 h-4" />
+      <div className="shrink-0 px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 bg-[#F8FAFD] dark:bg-[#131C31] space-y-2">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center border border-slate-200 dark:border-slate-700">
+              <SerialRouterIcon className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="font-display text-xs font-bold text-slate-900 dark:text-slate-100">
+                SerialRouter Copilot
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Parser · Sketch-to-Dashboard · Node Flow
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="font-display text-xs font-bold text-slate-900 dark:text-slate-100">
-              SerialRouter Copilot
-            </h2>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Parser · Sketch-to-Dashboard · Node Flow
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </button>
+
+        {providerStatus && (
+          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 text-[11px] font-mono">
+            <div className="flex items-center gap-1.5 min-w-0 truncate">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  providerStatus.primaryProvider === 'openai-compatible'
+                    ? 'bg-sky-500'
+                    : providerStatus.primaryProvider === 'gemini'
+                      ? 'bg-indigo-500'
+                      : 'bg-rose-500'
+                }`}
+              />
+              <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                {providerStatus.primaryProvider === 'openai-compatible'
+                  ? `OpenAI-Compatible (${providerStatus.openAiModel})`
+                  : providerStatus.primaryProvider === 'gemini'
+                    ? `Gemini (${providerStatus.geminiModel})`
+                    : 'No AI Provider Configured'}
+              </span>
+            </div>
+            {providerStatus.primaryProvider === 'openai-compatible' && providerStatus.geminiConfigured && (
+              <span className="shrink-0 text-[10px] text-slate-500 dark:text-slate-400">
+                Fallback: Gemini
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Quick Starters */}
@@ -147,9 +179,22 @@ export function AiCopilotDrawer({
               )}
               <div className="whitespace-pre-wrap">{msg.text}</div>
 
-              {msg.provider === 'openai-compatible' && msg.model && (
-                <div className="mt-2 text-[10px] font-mono text-slate-500 dark:text-slate-400">
-                  {msg.fallbackFrom ? 'Auto-fallback · ' : ''}OpenAI-Compatible ({msg.model})
+              {msg.role === 'assistant' && msg.provider && (
+                <div className="mt-2 flex items-center gap-1.5 text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      msg.fallbackFrom
+                        ? 'bg-amber-500'
+                        : msg.provider === 'openai-compatible'
+                          ? 'bg-sky-500'
+                          : 'bg-indigo-500'
+                    }`}
+                  />
+                  <span>
+                    {msg.fallbackFrom ? 'Fallback · ' : 'Provider · '}
+                    {msg.provider === 'openai-compatible' ? 'OpenAI-Compatible' : 'Gemini'}
+                    {msg.model ? ` (${msg.model})` : ''}
+                  </span>
                 </div>
               )}
 

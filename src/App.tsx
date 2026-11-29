@@ -11,6 +11,7 @@ import { usePipelineRunner } from './hooks/usePipelineRunner';
 import { useSerialEngine } from './hooks/useSerialEngine';
 import {
   AiAgentAction,
+  AiProviderStatus,
   BlockRule,
   ChatMessage,
   DashboardWidget,
@@ -36,6 +37,7 @@ export default function App() {
   const [pipelineActive, setPipelineActive] = useState<boolean>(false);
 
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiProviderStatus, setAiProviderStatus] = useState<AiProviderStatus | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
@@ -48,6 +50,24 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
+
+  useEffect(() => {
+    if (!aiOpen) return;
+    let active = true;
+    fetch('/api/ai/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((status: AiProviderStatus | null) => {
+        if (active && status) {
+          setAiProviderStatus(status);
+        }
+      })
+      .catch(() => {
+        // ignore transient fetch errors
+      });
+    return () => {
+      active = false;
+    };
+  }, [aiOpen]);
 
   const pipeline = usePipelineRunner(flowNodes, flowEdges, pipelineActive);
 
@@ -143,7 +163,7 @@ export default function App() {
           action?: AiAgentAction;
           provider?: 'gemini' | 'openai-compatible';
           model?: string;
-          fallbackFrom?: 'gemini';
+          fallbackFrom?: 'gemini' | 'openai-compatible';
           error?: string;
         };
 
@@ -310,6 +330,7 @@ export default function App() {
           onClose={() => setAiOpen(false)}
           messages={chatMessages}
           loading={aiLoading}
+          providerStatus={aiProviderStatus}
           onSendMessage={(p, img) => void sendAiMessage(p, img)}
           onApplyAction={handleApplyAiAction}
         />

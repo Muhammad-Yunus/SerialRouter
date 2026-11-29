@@ -163,6 +163,14 @@ export interface AiAgentAction {
   flowEdges?: FlowEdge[];
 }
 
+export interface AiProviderStatus {
+  primaryProvider: 'openai-compatible' | 'gemini' | 'none';
+  openAiConfigured: boolean;
+  openAiModel?: string;
+  geminiConfigured: boolean;
+  geminiModel: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -174,5 +182,5 @@ export interface ChatMessage {
   error?: boolean;
   provider?: 'gemini' | 'openai-compatible';
   model?: string;
-  fallbackFrom?: 'gemini';
+  fallbackFrom?: 'gemini' | 'openai-compatible';
 }

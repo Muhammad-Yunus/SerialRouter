@@ -33,13 +33,13 @@ function getGeminiClient(): GoogleGenAI | null {
   return cachedGeminiClient;
 }
 
-interface OpenAiFallbackConfig {
+interface OpenAiProviderConfig {
   endpoint: string;
   secret?: string;
   model: string;
 }
 
-function getOpenAiFallbackConfig(): OpenAiFallbackConfig | null {
+function getOpenAiConfig(): OpenAiProviderConfig | null {
   const rawBaseUrl = process.env.AI_BASE_URL?.trim();
   const rawModel = process.env.AI_MODEL?.trim();
   const rawSecret = process.env.AI_SECRET?.trim();
@@ -70,6 +70,44 @@ function getOpenAiFallbackConfig(): OpenAiFallbackConfig | null {
     endpoint,
     secret: rawSecret || undefined,
     model: rawModel,
+  };
+}
+
+export interface AiProviderStatus {
+  primaryProvider: 'openai-compatible' | 'gemini' | 'none';
+  openAiConfigured: boolean;
+  openAiModel?: string;
+  geminiConfigured: boolean;
+  geminiModel: string;
+}
+
+export function getAiProviderStatus(): AiProviderStatus {
+  const geminiConfigured = isConfiguredValue(process.env.GEMINI_API_KEY);
+  let openAiConfigured = false;
+  let openAiModel: string | undefined;
+
+  try {
+    const cfg = getOpenAiConfig();
+    if (cfg) {
+      openAiConfigured = true;
+      openAiModel = cfg.model;
+    }
+  } catch {
+    openAiConfigured = false;
+  }
+
+  const primaryProvider = openAiConfigured
+    ? 'openai-compatible'
+    : geminiConfigured
+      ? 'gemini'
+      : 'none';
+
+  return {
+    primaryProvider,
+    openAiConfigured,
+    ...(openAiModel ? { openAiModel } : {}),
+    geminiConfigured,
+    geminiModel: GEMINI_MODEL,
   };
 }
 
@@ -198,7 +236,6 @@ function extractJsonObject(rawText: string): RawAgentJson {
     throw new Error('Model returned an empty response.');
   }
 
-  // 1. Direct parse
   try {
     const parsed = JSON.parse(trimmed) as unknown;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -208,7 +245,6 @@ function extractJsonObject(rawText: string): RawAgentJson {
     // continue to fence / brace extraction
   }
 
-  // 2. Strip markdown ```json ... ``` fences
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced?.[1]) {
     try {
@@ -221,7 +257,6 @@ function extractJsonObject(rawText: string): RawAgentJson {
     }
   }
 
-  // 3. Slice outermost { ... }
   const firstBrace = trimmed.indexOf('{');
   const lastBrace = trimmed.lastIndexOf('}');
   if (firstBrace !== -1 && lastBrace > firstBrace) {
@@ -240,7 +275,7 @@ function normalizeAgentResult(
   meta: {
     provider: 'gemini' | 'openai-compatible';
     model: string;
-    fallbackFrom?: 'gemini';
+    fallbackFrom?: 'gemini' | 'openai-compatible';
   }
 ) {
   let widgets: unknown[] | undefined;
@@ -355,7 +390,7 @@ async function callGeminiAgent(
 }
 
 async function callOpenAiCompatibleAgent(
-  config: OpenAiFallbackConfig,
+  config: OpenAiProviderConfig,
   fullPrompt: string,
   body: AgentRequestBody
 ): Promise<RawAgentJson> {
@@ -419,7 +454,6 @@ async function callOpenAiCompatibleAgent(
 
   let { res, responseText } = await sendRequest(true);
 
-  // Some OpenAI-compatible servers (older vLLM/Ollama/custom gateways) reject response_format: json_object.
   if (
     !res.ok &&
     (res.status === 400 || res.status === 422) &&
@@ -469,55 +503,81 @@ async function callOpenAiCompatibleAgent(
 export async function runAiAgent(body: AgentRequestBody) {
   const fullPrompt = buildFullPrompt(body);
   const geminiClient = getGeminiClient();
-  const fallbackConfig = getOpenAiFallbackConfig();
 
-  if (geminiClient) {
+  let openAiConfig: OpenAiProviderConfig | null = null;
+  let openAiConfigError: string | null = null;
+
+  try {
+    openAiConfig = getOpenAiConfig();
+  } catch (err: unknown) {
+    openAiConfigError = err instanceof Error ? err.message : 'Invalid OpenAI-compatible configuration.';
+  }
+
+  // 1. Primary: OpenAI-Compatible connection (AI_BASE_URL + AI_MODEL)
+  if (openAiConfig) {
     try {
-      const parsed = await callGeminiAgent(geminiClient, fullPrompt, body);
+      const parsed = await callOpenAiCompatibleAgent(openAiConfig, fullPrompt, body);
       return normalizeAgentResult(parsed, {
-        provider: 'gemini',
-        model: GEMINI_MODEL,
+        provider: 'openai-compatible',
+        model: openAiConfig.model,
       });
-    } catch (geminiErr: unknown) {
-      const geminiMessage =
-        geminiErr instanceof Error ? geminiErr.message : 'Gemini service unavailable.';
+    } catch (openAiErr: unknown) {
+      const openAiMessage =
+        openAiErr instanceof Error ? openAiErr.message : 'OpenAI-compatible service unavailable.';
 
-      if (!fallbackConfig) {
+      if (!geminiClient) {
         throw new Error(
-          `${geminiMessage} (No OpenAI-compatible fallback configured via AI_BASE_URL / AI_MODEL.)`
+          `${openAiMessage} (No Gemini fallback configured via GEMINI_API_KEY.)`
         );
       }
 
       console.warn(
-        `[SerialRouter AI] Gemini unavailable (${geminiMessage}). Auto-falling back to OpenAI-compatible model "${fallbackConfig.model}".`
+        `[SerialRouter AI] OpenAI-compatible primary unavailable (${openAiMessage}). Auto-falling back to Gemini (${GEMINI_MODEL}).`
       );
 
       try {
-        const fallbackParsed = await callOpenAiCompatibleAgent(fallbackConfig, fullPrompt, body);
-        return normalizeAgentResult(fallbackParsed, {
-          provider: 'openai-compatible',
-          model: fallbackConfig.model,
-          fallbackFrom: 'gemini',
+        const geminiParsed = await callGeminiAgent(geminiClient, fullPrompt, body);
+        return normalizeAgentResult(geminiParsed, {
+          provider: 'gemini',
+          model: GEMINI_MODEL,
+          fallbackFrom: 'openai-compatible',
         });
-      } catch (fallbackErr: unknown) {
-        const fallbackMessage =
-          fallbackErr instanceof Error ? fallbackErr.message : 'OpenAI-compatible service failed.';
+      } catch (geminiErr: unknown) {
+        const geminiMessage =
+          geminiErr instanceof Error ? geminiErr.message : 'Gemini service failed.';
         throw new Error(
-          `Gemini failed (${geminiMessage}) and OpenAI-compatible fallback also failed (${fallbackMessage}).`
+          `OpenAI-compatible primary failed (${openAiMessage}) and Gemini fallback also failed (${geminiMessage}).`
         );
       }
     }
   }
 
-  if (fallbackConfig) {
-    const fallbackParsed = await callOpenAiCompatibleAgent(fallbackConfig, fullPrompt, body);
-    return normalizeAgentResult(fallbackParsed, {
-      provider: 'openai-compatible',
-      model: fallbackConfig.model,
+  // If AI_BASE_URL was partially/invalidly set, still auto-fallback to Gemini if available
+  if (openAiConfigError) {
+    if (geminiClient) {
+      console.warn(
+        `[SerialRouter AI] OpenAI-compatible config issue (${openAiConfigError}). Auto-falling back to Gemini (${GEMINI_MODEL}).`
+      );
+      const geminiParsed = await callGeminiAgent(geminiClient, fullPrompt, body);
+      return normalizeAgentResult(geminiParsed, {
+        provider: 'gemini',
+        model: GEMINI_MODEL,
+        fallbackFrom: 'openai-compatible',
+      });
+    }
+    throw new Error(openAiConfigError);
+  }
+
+  // 2. Fallback / Standalone when OpenAI-compatible is not configured: Gemini
+  if (geminiClient) {
+    const geminiParsed = await callGeminiAgent(geminiClient, fullPrompt, body);
+    return normalizeAgentResult(geminiParsed, {
+      provider: 'gemini',
+      model: GEMINI_MODEL,
     });
   }
 
   throw new Error(
-    'Neither GEMINI_API_KEY nor OpenAI-compatible fallback (AI_BASE_URL + AI_MODEL) is configured in server environment.'
+    'Neither OpenAI-compatible primary (AI_BASE_URL + AI_MODEL) nor Gemini fallback (GEMINI_API_KEY) is configured in server environment.'
   );
 }

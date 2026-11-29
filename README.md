@@ -120,7 +120,7 @@ flowchart LR
 | **Hardware I/O** | Browser Web Serial API (`navigator.serial`) | Direct USB CDC, FTDI, CH340, CP2102 & RS485 serial access |
 | **Visualization** | HTML5 Canvas 2D + Precision SVG | High-FPS multi-channel serial plotter & radial arc gauges |
 | **Backend Server** | Node.js, Express 4, `tsx` | API routes, Vite dev middleware, static production serving |
-| **AI Copilot** | `@google/genai` (`gemini-4-hydrogen`) + OpenAI-Compatible Fallback | Multimodal sketch-to-dashboard, parser & flow generation with auto-fallback |
+| **AI Copilot** | OpenAI-Compatible Primary + `@google/genai` (`gemini-4-hydrogen`) Fallback | Multimodal sketch-to-dashboard, parser & flow generation with auto-fallback |
 | **IoT & Storage** | `mqtt`, File-backed Atomic Store (`data/serialrouter-db.json`) | Live MQTT publishing & persistent tabular storage |
 
 ---
@@ -159,17 +159,16 @@ cp .env.example .env
 # Copy-Item .env.example .env
 ```
 
-Edit `.env` and set your AI credentials (Gemini primary, with optional OpenAI-compatible auto-fallback):
+Edit `.env` and set your AI credentials (OpenAI-Compatible primary when configured, with automatic fallback to Gemini):
 
 ```env
-# Primary AI provider
-GEMINI_API_KEY="your_gemini_api_key_here"
-
-# Optional OpenAI-compatible auto-fallback (used automatically if Gemini is unavailable or unset)
-# Works with OpenAI, OpenRouter, Groq, Ollama, LM Studio, vLLM, etc.
+# Primary OpenAI-compatible connection (OpenAI, OpenRouter, Groq, Ollama, LM Studio, vLLM, etc.)
 AI_BASE_URL="https://api.openai.com/v1"
 AI_SECRET="your_openai_compatible_secret"
 AI_MODEL="gpt-4o-mini"
+
+# Automatic fallback AI provider when OpenAI-compatible is unavailable or unset
+GEMINI_API_KEY="your_gemini_api_key_here"
 
 APP_URL="http://localhost:3000"
 ```
